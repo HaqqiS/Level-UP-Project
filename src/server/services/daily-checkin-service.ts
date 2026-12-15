@@ -10,6 +10,11 @@ import {
 	type DailyCheckinInput,
 	DailyCheckinInputSchema,
 } from "@/lib/ai/plan-schema";
+import {
+	isCustomSplitConfig,
+	parseSplitConfig,
+	resolveWeekSplitSchedule,
+} from "@/lib/ai/split-config";
 import { db } from "@/lib/db";
 import "@/lib/env";
 import { filterEligibleExercises } from "@/lib/exercises/eligibility";
@@ -48,7 +53,13 @@ export async function submitDailyCheckinAndAdjust(params: {
 	const session = await db.plannedSession.findUnique({
 		where: { id: data.sessionId },
 		include: {
-			weeklyPlan: { select: { userId: true } },
+			weeklyPlan: {
+				select: {
+					userId: true,
+					splitConfig: true,
+					sessions: { select: { dayOfWeek: true, isRest: true } },
+				},
+			},
 			dailyCheckin: { select: { id: true } },
 			exercises: {
 				orderBy: { order: "asc" },
@@ -89,7 +100,7 @@ export async function submitDailyCheckinAndAdjust(params: {
 		},
 	});
 
-	const eligibleExercises: PlanExerciseMeta[] = filterEligibleExercises(
+	const baseEligibleExercises: PlanExerciseMeta[] = filterEligibleExercises(
 		allExercises,
 		{
 			experienceLevel: profile.experienceLevel,
@@ -97,6 +108,34 @@ export async function submitDailyCheckinAndAdjust(params: {
 			injuries: profile.injuries,
 		},
 	);
+
+	const splitConfig = parseSplitConfig(session.weeklyPlan.splitConfig);
+	let eligibleExercises = baseEligibleExercises;
+	let splitAllowedPatterns: string[] = [];
+	if (isCustomSplitConfig(splitConfig)) {
+		const beginnerNoSkill =
+			profile.experienceLevel === "NONE" && !profile.goals.includes("skills");
+		const planTrainingDays = session.weeklyPlan.sessions
+			.filter((s) => !s.isRest)
+			.map((s) => s.dayOfWeek);
+		const effectiveTrainingDays =
+			planTrainingDays.length > 0 ? planTrainingDays : profile.trainingDays;
+		const dayRule = resolveWeekSplitSchedule(
+			splitConfig,
+			effectiveTrainingDays,
+			{ beginnerNoSkill },
+		).dayRules[session.dayOfWeek];
+		if (dayRule && !dayRule.isRest && dayRule.allowedPatterns.length > 0) {
+			const allowedSet = new Set(dayRule.allowedPatterns);
+			const splitFiltered = baseEligibleExercises.filter((ex) =>
+				allowedSet.has(ex.pattern),
+			);
+			if (splitFiltered.length > 0) {
+				eligibleExercises = splitFiltered;
+				splitAllowedPatterns = [...dayRule.allowedPatterns];
+			}
+		}
+	}
 
 	const [todayWellnessRow, recentCycles] = await Promise.all([
 		db.dailyWellnessLog.findUnique({
@@ -144,9 +183,17 @@ export async function submitDailyCheckinAndAdjust(params: {
 		...data.painAreas,
 		...mapWellnessPainTagsToInjuryAreas(todayWellness?.painTags ?? []),
 	]);
-	const painSafeEligible = eligibleExercises.filter(
+	const splitPainSafe = eligibleExercises.filter(
 		(ex) => !ex.contraindications.some((area) => painSet.has(area)),
 	);
+	const eligibleForAdjustment =
+		splitPainSafe.length > 0 ? eligibleExercises : baseEligibleExercises;
+	const painSafeEligible =
+		splitPainSafe.length > 0
+			? splitPainSafe
+			: baseEligibleExercises.filter(
+					(ex) => !ex.contraindications.some((area) => painSet.has(area)),
+				);
 
 	const wellnessContext = buildWellnessAiContext({
 		cyclePhase: computeDetailedCyclePhaseForDate({
@@ -182,6 +229,9 @@ export async function submitDailyCheckinAndAdjust(params: {
 	const prompt = [
 		"You are adjusting today's calisthenics workout based on the user's pre-workout check-in.",
 		`Planned focus: ${session.focus}`,
+		splitAllowedPatterns.length > 0
+			? `Active split patterns for today (stay within these patterns): ${splitAllowedPatterns.join(", ")}`
+			: "",
 		`Check-in: energy=${data.energy}/5, soreness=${data.soreness}/5, availableMinutes=${data.minutesAvailable}`,
 		painSet.size > 0
 			? `Current pain/avoid areas (MUST avoid contraindicated exercises): ${[...painSet].join(", ")}`
@@ -213,7 +263,9 @@ export async function submitDailyCheckinAndAdjust(params: {
 				measure: e.measure,
 			})),
 		),
-	].join("\n");
+	]
+		.filter(Boolean)
+		.join("\n");
 
 	let tokens = 0;
 
@@ -228,7 +280,7 @@ export async function submitDailyCheckinAndAdjust(params: {
 		const safe = enforceDailyAdjustmentBounds({
 			plannedExercises: plannedNormalized,
 			candidate: response.object,
-			eligibleExercises,
+			eligibleExercises: eligibleForAdjustment,
 			painAreas: [...painSet],
 			baselineVolume,
 		});

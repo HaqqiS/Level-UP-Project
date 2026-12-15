@@ -581,10 +581,135 @@
 		"todayBadge": "Today",
 		"restBadge": "Rest",
 		"adjustedBadge": "Adjusted",
+		"loggedBadge": "Logged",
+		"splitLabel": "Active split",
+		"customizeButton": "Customize",
+		"editDayButton": "Edit day",
+		"lockedLoggedHint": "Logged session — locked",
+		"lockedPastHint": "Past day — locked",
 		"fallbackNote": "Built with rule-based defaults because AI was temporarily unavailable.",
+		"quotaReachedNote": "Daily AI regeneration limit reached (3/3). Instant split-aware fallback was used.",
 		"retryAiButton": "Regenerate with AI",
 		"retryingAi": "Generating…",
-		"coachNotes": "Weekly coach notes"
+		"coachNotes": "Weekly coach notes",
+		"splits": {
+			"modePresets": "Presets",
+			"modeFocus": "Focus",
+			"modePerDay": "Per-Day",
+			"trainingDaysLabel": "Training days",
+			"trainingDaysHint": "Select 1–6 training days (keep at least 1 rest day).",
+			"trainingDaysValidation": "Choose between 1 and 6 training days.",
+			"focusPatternsLabel": "Movement patterns",
+			"focusPatternsHint": "Pick one or more patterns to focus on across your training days.",
+			"focusPatternsValidation": "Select at least 1 movement pattern.",
+			"lowPoolTitle": "Small exercise pool",
+			"lowPoolDescription": "Few eligible exercises match your setup for: {patterns}. Sessions may repeat movements.",
+			"quickFillLabel": "Quick-fill",
+			"quickFillPpl": "PPL",
+			"quickFillUpperLower": "Upper / Lower",
+			"quickFillFullBody": "Full Body",
+			"quickFillPushOnly": "Push Only",
+			"dayTrainLabel": "Train",
+			"dayRestLabel": "Rest",
+			"perDayValidation": "Schedule between 1 and 6 training days (keep at least 1 rest day).",
+			"presets": {
+				"BALANCED": {
+					"name": "Balanced (Auto)",
+					"description": "Well-rounded rotation across push, pull, legs, core, and mobility."
+				},
+				"PPL": {
+					"name": "Push / Pull / Legs",
+					"description": "Classic 3-way split rotating pressing, pulling, and lower body."
+				},
+				"UPPER_LOWER": {
+					"name": "Upper / Lower",
+					"description": "Alternates upper body push/pull with lower body and core."
+				},
+				"FULL_BODY": {
+					"name": "Full Body",
+					"description": "Balanced compound work across major patterns each session."
+				},
+				"PUSH_ONLY": {
+					"name": "Push Only",
+					"description": "Dedicated pushing focus for chest, shoulders, and triceps."
+				},
+				"PULL_ONLY": {
+					"name": "Pull Only",
+					"description": "Dedicated pulling focus for back, lats, and biceps."
+				},
+				"LEGS_ONLY": {
+					"name": "Legs Only",
+					"description": "Lower-body strength, squats, hinges, and stability."
+				},
+				"UPPER_ONLY": {
+					"name": "Upper Body Only",
+					"description": "Combines pushing and pulling upper-body sessions."
+				},
+				"CORE_SKILL": {
+					"name": "Core & Skill",
+					"description": "Bodyline strength, compression, balance, and skill progressions."
+				}
+			}
+		},
+		"customize": {
+			"title": "Customize weekly plan",
+			"description": "Choose a split preset, focus patterns, or per-day schedule.",
+			"saveAsDefaultLabel": "Save as default for future weeks",
+			"saveAsDefaultHint": "Uncheck to apply only to this week's plan.",
+			"preservationNote": "Past, logged, and checked-in days stay untouched.",
+			"aiRemaining": "{remaining}/{limit} AI regenerations left today",
+			"aiQuotaExhausted": "Daily AI limit reached (0/{limit}) — instant fallback will be used",
+			"submitButton": "Save & Regenerate",
+			"submittingButton": "Regenerating…",
+			"retryButton": "Retry",
+			"successToast": "Weekly plan updated with your custom split.",
+			"successWithPreservedToast": "Plan updated ({preserved} day(s) preserved).",
+			"fallbackToast": "Plan updated using instant split-aware fallback.",
+			"fallbackWithPreservedToast": "Fallback plan applied ({preserved} day(s) preserved).",
+			"quotaFallbackToast": "Daily AI limit reached — instant fallback used.",
+			"quotaFallbackWithPreservedToast": "Daily AI limit reached — fallback applied ({preserved} day(s) preserved)."
+		},
+		"editor": {
+			"title": "Edit {day}",
+			"description": "Adjust focus, rest status, exercises, and set targets.",
+			"focusLabel": "Session focus",
+			"focusPlaceholder": "e.g. Push & Core",
+			"restDayLabel": "Rest day",
+			"restDayHint": "Clears exercises and marks this day for recovery.",
+			"exercisesHeading": "Exercises ({count}/{max})",
+			"addExerciseButton": "Add exercise",
+			"maxExercisesHint": "Maximum 8 exercises per session.",
+			"emptyExercisesTitle": "No exercises yet",
+			"emptyExercisesDescription": "Add at least one exercise or mark this day as rest.",
+			"moveUpAria": "Move {name} up",
+			"moveDownAria": "Move {name} down",
+			"swapButton": "Swap",
+			"removeAria": "Remove {name}",
+			"setsLabel": "Sets",
+			"repsLabel": "Reps",
+			"secondsLabel": "Seconds",
+			"restSecondsLabel": "Rest (s)",
+			"pickerAddTitle": "Add exercise",
+			"pickerSwapTitle": "Swap {name}",
+			"pickerBackButton": "Back",
+			"pickerSearchPlaceholder": "Search exercises…",
+			"pickerShowAllLabel": "Show all exercises",
+			"pickerShowAllHint": "Includes movements outside your equipment, level, or injury filters.",
+			"pickerEmptyTitle": "No matching exercises",
+			"pickerEmptyDescription": "Try another search or clear your active filters.",
+			"pickerClearFilters": "Clear filters",
+			"pickerAlreadyAdded": "Added",
+			"pickerSelectButton": "Select",
+			"warningEquipment": "Equipment",
+			"warningInjury": "Injury",
+			"warningDifficulty": "Difficulty",
+			"saveButton": "Save changes",
+			"savingButton": "Saving…",
+			"retryButton": "Retry",
+			"validationFocusRequired": "Enter a session focus label.",
+			"validationExerciseRequired": "Add at least 1 exercise or mark this day as rest.",
+			"savedToast": "Session updated."
+		}
 	},
 	"checkin": {
 		"button": "Daily check-in & adjust",
@@ -606,6 +731,19 @@
 		"level": "Experience",
 		"days": "Training days",
 		"redo": "Redo onboarding",
+		"split": {
+			"rowTitle": "Training split",
+			"rowSubtitle": "Customize Push/Pull/Legs, focus patterns, or per-day schedule",
+			"sheetTitle": "Default training split",
+			"sheetDescription": "New weekly plans automatically use this split.",
+			"regenerateLabel": "Also regenerate untouched days this week",
+			"regenerateHint": "Past, logged, and checked-in days stay preserved.",
+			"saveButton": "Save split",
+			"savingButton": "Saving...",
+			"savedToast": "Training split preference saved.",
+			"savedAndRegeneratedToast": "Training split saved and remaining days regenerated.",
+			"savedFallbackToast": "Split saved. Instant fallback was used for this week."
+		},
 		"cycleSettings": {
 			"title": "Cycle & Period Settings",
 			"description": "Manage menstrual tracking, cycle regularity, and cycle reminders.",

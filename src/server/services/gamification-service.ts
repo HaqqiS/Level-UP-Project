@@ -761,6 +761,83 @@ export async function ensureTodayQuestsAndStats(
 	};
 }
 
+/**
+ * Reconciles today's DAILY quest after a weekly plan customization or manual session edit.
+ * Never mutates or deletes already-completed quests.
+ */
+export async function syncTodayDailyQuestAfterPlanEdit(
+	userId: string,
+	timezone?: string,
+) {
+	const resolvedTimezone =
+		timezone ??
+		(
+			await db.profile.findUnique({
+				where: { userId },
+				select: { timezone: true },
+			})
+		)?.timezone ??
+		"Asia/Jakarta";
+	const todayKey = getLocalDateKey(resolvedTimezone);
+	const todayDayOfWeek = new Date(`${todayKey}T00:00:00.000Z`).getUTCDay();
+
+	const [plan, existingDailyQuests] = await Promise.all([
+		getCurrentWeeklyPlan(userId, resolvedTimezone),
+		db.quest.findMany({
+			where: { userId, date: todayKey, type: "DAILY" },
+		}),
+	]);
+
+	const todaySession =
+		plan?.sessions.find((s) => s.dayOfWeek === todayDayOfWeek) ?? null;
+	const isRestDay = todaySession ? todaySession.isRest : true;
+	const plannedSetsCount =
+		todaySession && !todaySession.isRest
+			? todaySession.exercises.reduce((sum, ex) => sum + ex.sets, 0)
+			: 0;
+
+	const mainTemplate = buildDailyQuestTemplates({
+		dateKey: todayKey,
+		isRestDay,
+		sessionFocus: todaySession?.focus ?? null,
+		plannedSetsCount,
+	})[0];
+
+	for (const quest of existingDailyQuests) {
+		if (quest.status === "COMPLETED") continue;
+
+		if (isRestDay) {
+			if (quest.key === "daily-main") {
+				await db.quest.delete({ where: { id: quest.id } });
+			}
+		} else {
+			if (quest.key === "daily-rest") {
+				await db.quest.delete({ where: { id: quest.id } });
+			} else if (quest.key === "daily-main") {
+				const nextProgress = Math.min(mainTemplate.target, quest.progress);
+				if (
+					quest.target !== mainTemplate.target ||
+					quest.title !== mainTemplate.title ||
+					quest.xpReward !== mainTemplate.xpReward ||
+					quest.progress !== nextProgress
+				) {
+					await db.quest.update({
+						where: { id: quest.id },
+						data: {
+							title: mainTemplate.title,
+							target: mainTemplate.target,
+							progress: nextProgress,
+							xpReward: mainTemplate.xpReward,
+						},
+					});
+				}
+			}
+		}
+	}
+
+	return ensureTodayQuestsAndStats(userId, undefined, { plan });
+}
+
 export type TodayQuestRow = {
 	id: string;
 	type: "DAILY" | "SIDE" | "WEEKLY";

@@ -3,6 +3,7 @@ import {
 	Bell,
 	CalendarHeart,
 	ChevronRight,
+	Dumbbell,
 	Loader2,
 	LogOut,
 	RotateCcw,
@@ -12,9 +13,11 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { useState } from "react";
+import type { SplitConfigEditorExercise } from "@/components/features/plan/split-config-editor";
 import { AppearanceCard } from "@/components/features/profile/appearance-card";
 import { CycleSettingsCard } from "@/components/features/profile/cycle-settings-card";
 import { DeleteAccountDialog } from "@/components/features/profile/delete-account-dialog";
+import { TrainingSplitCard } from "@/components/features/profile/training-split-card";
 import { PushRemindersCard } from "@/components/features/push/push-reminders-card";
 import { Badge } from "@/components/reui/badge";
 import { IconTile } from "@/components/reui/icon-tile";
@@ -26,14 +29,28 @@ import {
 	SheetHeader,
 	SheetTitle,
 } from "@/components/ui/sheet";
+import {
+	describeSplitConfig,
+	type WeeklySplitConfig,
+} from "@/lib/ai/split-config";
 import { signOut } from "@/lib/auth/client";
+import type { ExperienceLevel } from "@/lib/exercises/eligibility";
 import type { CycleRegularityValue } from "@/lib/wellness/cycle-and-wellness";
 
-type SettingsSheet = "cycle" | "reminders" | null;
+type SettingsSheet = "cycle" | "reminders" | "split" | null;
 
 export type ProfileSettingsTabProps = {
 	userEmail: string;
 	isFemale: boolean;
+	splitSettings: {
+		splitConfig: WeeklySplitConfig;
+		trainingDays: number[];
+		experienceLevel: ExperienceLevel;
+		equipment: string[];
+		injuries: string[];
+		allExercises?: SplitConfigEditorExercise[];
+		hasActiveWeeklyPlan: boolean;
+	};
 	cycleSettings: {
 		initialTracksPeriod: boolean;
 		initialLastPeriodStartDate: string | null;
@@ -58,6 +75,7 @@ export type ProfileSettingsTabProps = {
 export function ProfileSettingsTab({
 	userEmail,
 	isFemale,
+	splitSettings,
 	cycleSettings,
 	reminderSettings,
 }: ProfileSettingsTabProps) {
@@ -67,6 +85,11 @@ export function ProfileSettingsTab({
 	const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
 	const [signingOut, setSigningOut] = useState(false);
 
+	const [currentSplitConfig, setCurrentSplitConfig] =
+		useState<WeeklySplitConfig>(splitSettings.splitConfig);
+	const [currentTrainingDays, setCurrentTrainingDays] = useState<number[]>(
+		splitSettings.trainingDays,
+	);
 	const [tracksPeriod, setTracksPeriod] = useState(
 		cycleSettings.initialTracksPeriod,
 	);
@@ -99,6 +122,35 @@ export function ProfileSettingsTab({
 						<CardTitle>{t("profile.settings.preferencesTitle")}</CardTitle>
 					</CardHeader>
 					<CardContent className="divide-y divide-border/60 px-0">
+						<button
+							type="button"
+							onClick={() => setActiveSheet("split")}
+							className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-muted/45 focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-inset focus-visible:ring-ring/40"
+						>
+							<div className="flex min-w-0 flex-1 items-center gap-3">
+								<IconTile variant="soft" size="sm">
+									<Dumbbell aria-hidden="true" />
+								</IconTile>
+								<div className="min-w-0 flex-1">
+									<div className="truncate text-sm font-medium">
+										{t("profile.split.rowTitle")}
+									</div>
+									<div className="line-clamp-2 text-xs leading-snug text-muted-foreground">
+										{t("profile.split.rowSubtitle")}
+									</div>
+								</div>
+							</div>
+							<div className="flex shrink-0 items-center gap-2">
+								<Badge variant="outline">
+									{describeSplitConfig(currentSplitConfig)}
+								</Badge>
+								<ChevronRight
+									className="size-4 text-muted-foreground"
+									aria-hidden="true"
+								/>
+							</div>
+						</button>
+
 						{isFemale && (
 							<button
 								type="button"
@@ -248,6 +300,45 @@ export function ProfileSettingsTab({
 					</CardContent>
 				</Card>
 			</div>
+
+			<Sheet
+				open={activeSheet === "split"}
+				onOpenChange={(open) => {
+					if (!open) setActiveSheet(null);
+				}}
+			>
+				<SheetContent
+					side="bottom"
+					className="mx-auto max-h-[85dvh] max-w-md overflow-y-auto"
+				>
+					<SheetHeader>
+						<div className="flex flex-wrap items-center gap-2 pr-8">
+							<SheetTitle>{t("profile.split.sheetTitle")}</SheetTitle>
+							<Badge variant="outline">
+								{describeSplitConfig(currentSplitConfig)}
+							</Badge>
+						</div>
+						<SheetDescription>
+							{t("profile.split.sheetDescription")}
+						</SheetDescription>
+					</SheetHeader>
+					<TrainingSplitCard
+						embedded
+						initialSplitConfig={currentSplitConfig}
+						initialTrainingDays={currentTrainingDays}
+						experienceLevel={splitSettings.experienceLevel}
+						equipment={splitSettings.equipment}
+						injuries={splitSettings.injuries}
+						allExercises={splitSettings.allExercises}
+						hasActiveWeeklyPlan={splitSettings.hasActiveWeeklyPlan}
+						onSaved={({ splitConfig, trainingDays }) => {
+							setCurrentSplitConfig(splitConfig);
+							setCurrentTrainingDays(trainingDays);
+							setActiveSheet(null);
+						}}
+					/>
+				</SheetContent>
+			</Sheet>
 
 			{isFemale && (
 				<Sheet

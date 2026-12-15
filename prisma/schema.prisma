@@ -144,6 +144,7 @@ model Profile {
   goals                 String[]
   equipment             String[]
   trainingDays          Int[]
+  splitConfig           Json?
   sessionMinutes        Int
   injuries              String[]
   injuryNotes           String?
@@ -280,6 +281,7 @@ model WeeklyPlan {
   aiModel      String
   notes        String?
   rawJson      Json?
+  splitConfig  Json?
   fallbackUsed Boolean          @default(false)
   sessions     PlannedSession[]
   createdAt    DateTime         @default(now())

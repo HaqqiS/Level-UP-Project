@@ -9,6 +9,13 @@ import type {
 	PlannedExerciseAi,
 	WeeklyPlanAi,
 } from "./plan-schema";
+import {
+	DEFAULT_SPLIT_CONFIG,
+	isCustomSplitConfig,
+	type ResolvedDayRule,
+	resolveWeekSplitSchedule,
+	type WeeklySplitConfig,
+} from "./split-config";
 
 export type PlanExerciseMeta = EligibleExerciseInput & {
 	id: string;
@@ -45,22 +52,10 @@ export type PlanProfileInput = {
 	trainingDays: number[];
 	sessionMinutes: number;
 	goals: string[];
+	splitConfig?: WeeklySplitConfig;
 };
 
 const ORDERED_WEEK_DAYS = [1, 2, 3, 4, 5, 6, 0] as const;
-
-const FOCUS_ROTATION: {
-	focus: string;
-	patterns: MovementPattern[];
-}[] = [
-	{ focus: "Upper Push & Core", patterns: ["PUSH", "CORE", "MOBILITY"] },
-	{ focus: "Lower Body & Mobility", patterns: ["LEGS", "MOBILITY", "CORE"] },
-	{ focus: "Upper Pull & Skill", patterns: ["PULL", "SKILL", "CORE"] },
-	{
-		focus: "Full Body Calisthenics",
-		patterns: ["PUSH", "PULL", "LEGS", "CORE"],
-	},
-];
 
 function clampInt(value: number, min: number, max: number): number {
 	return Math.min(max, Math.max(min, Math.round(value)));
@@ -237,20 +232,8 @@ export function scaleExercisesToVolumeRange(
 	return items;
 }
 
-const BEGINNER_FOCUS_ROTATION: {
-	focus: string;
-	patterns: MovementPattern[];
-}[] = [
-	{ focus: "Upper Push & Core", patterns: ["PUSH", "CORE", "MOBILITY"] },
-	{ focus: "Lower Body & Mobility", patterns: ["LEGS", "MOBILITY", "CORE"] },
-	{ focus: "Upper Pull & Mobility", patterns: ["PULL", "MOBILITY", "CORE"] },
-	{
-		focus: "Full Body Fundamentals",
-		patterns: ["PUSH", "LEGS", "PULL", "CORE"],
-	},
-];
-
 function buildRuleBasedSessionExercises(params: {
+	dayRule: ResolvedDayRule;
 	rotationIndex: number;
 	sessionMinutes: number;
 	experienceLevel: ExperienceLevel;
@@ -258,8 +241,11 @@ function buildRuleBasedSessionExercises(params: {
 	eligibleExercises: readonly PlanExerciseMeta[];
 	allExercises: readonly PlanExerciseMeta[];
 	previousWeekExerciseIds: ReadonlySet<string>;
+	excludeExerciseIds?: ReadonlySet<string>;
+	targetCountOverride?: number;
 }): { focus: string; exercises: NormalizedPlannedExercise[] } {
 	const {
+		dayRule,
 		rotationIndex,
 		sessionMinutes,
 		experienceLevel,
@@ -267,12 +253,14 @@ function buildRuleBasedSessionExercises(params: {
 		eligibleExercises,
 		allExercises,
 		previousWeekExerciseIds,
+		excludeExerciseIds,
+		targetCountOverride,
 	} = params;
-	const useGentleRotation =
+	const beginnerNoSkill =
 		experienceLevel === "NONE" && !goals.includes("skills");
-	const rotation = useGentleRotation ? BEGINNER_FOCUS_ROTATION : FOCUS_ROTATION;
-	const template = rotation[rotationIndex % rotation.length];
-	const targetCount = sessionMinutes <= 15 ? 3 : sessionMinutes <= 30 ? 4 : 5;
+	const targetCount =
+		targetCountOverride ??
+		(sessionMinutes <= 15 ? 3 : sessionMinutes <= 30 ? 4 : 5);
 	const defaultSets =
 		experienceLevel === "NONE"
 			? 2
@@ -295,48 +283,78 @@ function buildRuleBasedSessionExercises(params: {
 		(a, b) => a.difficulty - b.difficulty || a.name.localeCompare(b.name),
 	);
 
-	const picked: PlanExerciseMeta[] = [];
-	const usedIds = new Set<string>();
+	const allowedSet = new Set(dayRule.allowedPatterns);
+	const matchingPool = sortedEligible.filter((ex) =>
+		allowedSet.has(ex.pattern),
+	);
 
-	for (const pattern of template.patterns) {
-		if (picked.length >= targetCount) break;
-		const candidates = sortedEligible.filter(
-			(ex) => ex.pattern === pattern && !usedIds.has(ex.id),
-		);
-		if (candidates.length === 0) continue;
-		// For NONE ("never trained"), prefer the lowest-difficulty tier available in this pattern.
-		const pool =
-			experienceLevel === "NONE"
-				? candidates.filter((ex) => ex.difficulty === candidates[0].difficulty)
-				: candidates;
-		const chosen = pool[rotationIndex % pool.length] ?? candidates[0];
+	const picked: PlanExerciseMeta[] = [];
+	const usedIds = new Set<string>(excludeExerciseIds);
+
+	const addClampedCandidate = (
+		candidate: PlanExerciseMeta,
+		requireAllowedPattern: boolean,
+	) => {
 		const clampedId = clampProgressionStep(
-			chosen.id,
+			candidate.id,
 			allExercises,
 			eligibleIds,
 			previousWeekExerciseIds,
 		);
-		const finalEx = sortedEligible.find((e) => e.id === clampedId) ?? chosen;
+		const clampedEx = sortedEligible.find((e) => e.id === clampedId);
+		const finalEx =
+			clampedEx && (!requireAllowedPattern || allowedSet.has(clampedEx.pattern))
+				? clampedEx
+				: candidate;
 		if (!usedIds.has(finalEx.id)) {
 			picked.push(finalEx);
 			usedIds.add(finalEx.id);
 		}
-	}
+	};
 
-	for (const ex of sortedEligible) {
-		if (picked.length >= targetCount) break;
-		if (useGentleRotation && ex.pattern === "SKILL") continue;
-		if (!usedIds.has(ex.id)) {
-			picked.push(ex);
-			usedIds.add(ex.id);
+	if (matchingPool.length > 0) {
+		// Pass 1: pick one exercise per requested movement pattern in priority order,
+		// rotating across days so repeated-pattern splits (e.g. Push Only) vary order/selection.
+		for (const pattern of dayRule.allowedPatterns) {
+			if (picked.length >= targetCount) break;
+			const candidates = matchingPool.filter(
+				(ex) => ex.pattern === pattern && !usedIds.has(ex.id),
+			);
+			if (candidates.length === 0) continue;
+			// For NONE ("never trained"), prefer the lowest-difficulty tier available in this pattern.
+			const pool =
+				experienceLevel === "NONE"
+					? candidates.filter(
+							(ex) => ex.difficulty === candidates[0].difficulty,
+						)
+					: candidates;
+			const chosen = pool[rotationIndex % pool.length] ?? candidates[0];
+			addClampedCandidate(chosen, true);
 		}
-	}
 
-	for (const ex of sortedEligible) {
-		if (picked.length >= targetCount) break;
-		if (!usedIds.has(ex.id)) {
-			picked.push(ex);
-			usedIds.add(ex.id);
+		// Pass 2: fill remaining slots strictly from matchingPool (varied by rotationIndex),
+		// avoiding duplicates within the same session.
+		const remainingMatching = matchingPool.filter((ex) => !usedIds.has(ex.id));
+		if (picked.length < targetCount && remainingMatching.length > 0) {
+			const offset = rotationIndex % remainingMatching.length;
+			for (let i = 0; i < remainingMatching.length; i++) {
+				if (picked.length >= targetCount) break;
+				const candidate =
+					remainingMatching[(offset + i) % remainingMatching.length];
+				addClampedCandidate(candidate, true);
+			}
+		}
+	} else {
+		// Only fall back to broader eligible exercises when 0 exercises exist for all allowedPatterns.
+		for (const ex of sortedEligible) {
+			if (picked.length >= targetCount) break;
+			if (beginnerNoSkill && ex.pattern === "SKILL") continue;
+			addClampedCandidate(ex, false);
+		}
+
+		for (const ex of sortedEligible) {
+			if (picked.length >= targetCount) break;
+			addClampedCandidate(ex, false);
 		}
 	}
 
@@ -353,7 +371,7 @@ function buildRuleBasedSessionExercises(params: {
 		),
 	);
 
-	return { focus: template.focus, exercises };
+	return { focus: dayRule.focusLabel, exercises };
 }
 
 function capWeeklyVolume(
@@ -423,11 +441,19 @@ export function buildFallbackWeeklyPlan(params: {
 		previousWeekExerciseIds = new Set<string>(),
 		previousWeekVolume,
 	} = params;
-	const trainingSet = new Set(profile.trainingDays);
+	const effectiveSplitConfig = profile.splitConfig ?? DEFAULT_SPLIT_CONFIG;
+	const beginnerNoSkill =
+		profile.experienceLevel === "NONE" && !profile.goals.includes("skills");
+	const schedule = resolveWeekSplitSchedule(
+		effectiveSplitConfig,
+		profile.trainingDays,
+		{ beginnerNoSkill },
+	);
 	let rotationIdx = 0;
 
 	const sessions: SafePlannedSession[] = ORDERED_WEEK_DAYS.map((dayOfWeek) => {
-		if (!trainingSet.has(dayOfWeek)) {
+		const dayRule = schedule.dayRules[dayOfWeek];
+		if (!dayRule || dayRule.isRest) {
 			return {
 				dayOfWeek,
 				focus: "Rest & Recovery",
@@ -439,6 +465,7 @@ export function buildFallbackWeeklyPlan(params: {
 		}
 
 		const built = buildRuleBasedSessionExercises({
+			dayRule,
 			rotationIndex: rotationIdx++,
 			sessionMinutes: profile.sessionMinutes,
 			experienceLevel: profile.experienceLevel,
@@ -449,7 +476,7 @@ export function buildFallbackWeeklyPlan(params: {
 		});
 		return {
 			dayOfWeek,
-			focus: built.focus,
+			focus: dayRule.focusLabel,
 			notes: null,
 			isRest: false,
 			baselineVolume: computeSessionVolume(built.exercises),
@@ -462,6 +489,20 @@ export function buildFallbackWeeklyPlan(params: {
 			"Structured calisthenics schedule tailored to your equipment and level.",
 		sessions: capWeeklyVolume(sessions, previousWeekVolume),
 	};
+}
+
+const GENERIC_REST_FOCUS_REGEX =
+	/^(rest(\s*(&|and)\s*recovery)?|rest\s*day|recovery(\s*day)?)$/i;
+
+function normalizeTrainingFocus(
+	value: string | null | undefined,
+	fallback: string,
+): string {
+	const trimmed = value?.trim() ?? "";
+	if (!trimmed || GENERIC_REST_FOCUS_REGEX.test(trimmed)) {
+		return fallback;
+	}
+	return trimmed.length > 80 ? trimmed.slice(0, 80).trimEnd() : trimmed;
 }
 
 function clampText(
@@ -500,14 +541,24 @@ export function enforceWeeklySafetyBounds(params: {
 		previousWeekVolume,
 	} = params;
 
+	const effectiveSplitConfig = profile.splitConfig ?? DEFAULT_SPLIT_CONFIG;
+	const beginnerNoSkill =
+		profile.experienceLevel === "NONE" && !profile.goals.includes("skills");
+	const schedule = resolveWeekSplitSchedule(
+		effectiveSplitConfig,
+		profile.trainingDays,
+		{ beginnerNoSkill },
+	);
+	const customSplit = isCustomSplitConfig(effectiveSplitConfig);
+
 	const eligibleById = new Map(eligibleExercises.map((ex) => [ex.id, ex]));
 	const eligibleIds = new Set(eligibleById.keys());
 	const aiByDay = new Map(aiPlan.sessions.map((s) => [s.dayOfWeek, s]));
-	const trainingSet = new Set(profile.trainingDays);
-	let fallbackIdx = 0;
+	let rotationIdx = 0;
 
 	const sessions: SafePlannedSession[] = ORDERED_WEEK_DAYS.map((dayOfWeek) => {
-		if (!trainingSet.has(dayOfWeek)) {
+		const dayRule = schedule.dayRules[dayOfWeek];
+		if (!dayRule || dayRule.isRest) {
 			return {
 				dayOfWeek,
 				focus: "Rest & Recovery",
@@ -518,7 +569,14 @@ export function enforceWeeklySafetyBounds(params: {
 			};
 		}
 
+		const currentRotationIdx = rotationIdx++;
 		const aiSession = aiByDay.get(dayOfWeek);
+		const allowedSet = new Set(dayRule.allowedPatterns);
+		const matchingEligible = eligibleExercises.filter((ex) =>
+			allowedSet.has(ex.pattern),
+		);
+		const enforcePatternFilter = customSplit && matchingEligible.length > 0;
+
 		const seenIds = new Set<string>();
 		const validExercises: NormalizedPlannedExercise[] = [];
 
@@ -533,6 +591,7 @@ export function enforceWeeklySafetyBounds(params: {
 			);
 			const meta = eligibleById.get(safeId);
 			if (!meta || seenIds.has(safeId)) continue;
+			if (enforcePatternFilter && !allowedSet.has(meta.pattern)) continue;
 			seenIds.add(safeId);
 			validExercises.push(
 				normalizePlannedExercise({ ...rawEx, exerciseId: safeId }, meta),
@@ -541,7 +600,8 @@ export function enforceWeeklySafetyBounds(params: {
 
 		if (validExercises.length === 0) {
 			const built = buildRuleBasedSessionExercises({
-				rotationIndex: fallbackIdx++,
+				dayRule,
+				rotationIndex: currentRotationIdx,
 				sessionMinutes: profile.sessionMinutes,
 				experienceLevel: profile.experienceLevel,
 				goals: profile.goals,
@@ -551,7 +611,7 @@ export function enforceWeeklySafetyBounds(params: {
 			});
 			return {
 				dayOfWeek,
-				focus: clampText(aiSession?.focus, 80, built.focus),
+				focus: normalizeTrainingFocus(aiSession?.focus, dayRule.focusLabel),
 				notes: clampOptionalText(aiSession?.notes, 240),
 				isRest: false,
 				baselineVolume: computeSessionVolume(built.exercises),
@@ -559,9 +619,35 @@ export function enforceWeeklySafetyBounds(params: {
 			};
 		}
 
+		if (
+			enforcePatternFilter &&
+			validExercises.length < 2 &&
+			matchingEligible.length >= 2
+		) {
+			const topUp = buildRuleBasedSessionExercises({
+				dayRule,
+				rotationIndex: currentRotationIdx,
+				sessionMinutes: profile.sessionMinutes,
+				experienceLevel: profile.experienceLevel,
+				goals: profile.goals,
+				eligibleExercises,
+				allExercises,
+				previousWeekExerciseIds,
+				excludeExerciseIds: seenIds,
+				targetCountOverride: 2 - validExercises.length,
+			});
+			for (const ex of topUp.exercises) {
+				if (validExercises.length >= 2) break;
+				if (!seenIds.has(ex.exerciseId)) {
+					seenIds.add(ex.exerciseId);
+					validExercises.push(ex);
+				}
+			}
+		}
+
 		return {
 			dayOfWeek,
-			focus: clampText(aiSession?.focus, 80, "Calisthenics Session"),
+			focus: normalizeTrainingFocus(aiSession?.focus, dayRule.focusLabel),
 			notes: clampOptionalText(aiSession?.notes, 240),
 			isRest: false,
 			baselineVolume: computeSessionVolume(validExercises),

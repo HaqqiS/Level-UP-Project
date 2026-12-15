@@ -25,7 +25,11 @@ import {
 	type MuscleHeatmapModeData,
 } from "./muscle-heatmap-card";
 import { TodaySessionCard } from "./today-session-card";
-import type { PlannedSessionView, WeeklyPlanViewData } from "./types";
+import type {
+	PlanCustomizationContext,
+	PlannedSessionView,
+	WeeklyPlanViewData,
+} from "./types";
 import { WeeklyPlanView } from "./weekly-plan-view";
 
 export type TrainTab = "today" | "log" | "plan";
@@ -39,6 +43,7 @@ export function TrainHubTabs({
 	todaySession,
 	todayLog,
 	allExercises,
+	planCustomization,
 	quests,
 	weeklyQuests,
 	todayHydrationMl = 0,
@@ -53,6 +58,7 @@ export function TrainHubTabs({
 	todaySession: PlannedSessionView | null;
 	todayLog: WorkoutLogView | null;
 	allExercises: readonly ExerciseItem[];
+	planCustomization: PlanCustomizationContext;
 	quests: QuestItemView[];
 	weeklyQuests: QuestItemView[];
 	todayHydrationMl?: number;
@@ -184,6 +190,7 @@ export function TrainHubTabs({
 						plan={plan}
 						todayDayOfWeek={todayDayOfWeek}
 						allExercises={allExercises}
+						planCustomization={planCustomization}
 					/>
 				)}
 			</TabsContent>

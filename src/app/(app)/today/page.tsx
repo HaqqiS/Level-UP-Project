@@ -7,8 +7,13 @@ import {
 	TrainHubTabs,
 	type TrainTab,
 } from "@/components/features/plan/train-hub-tabs";
+import type {
+	PlanCustomizationContext,
+	WeeklyPlanViewData,
+} from "@/components/features/plan/types";
 import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { parseSplitConfig } from "@/lib/ai/split-config";
 import { requireOnboarded } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import {
@@ -22,6 +27,7 @@ import {
 	getCachedExerciseCatalog,
 	getCurrentWeeklyPlan,
 	getLocalDateKey,
+	getWeeklyPlanAiUsageToday,
 } from "@/server/services/weekly-plan-service";
 import { getDailyHydrationMlForUser } from "@/server/services/wellness-service";
 
@@ -63,6 +69,7 @@ async function TodayContent({
 		existingStats,
 		allRelevantQuests,
 		completedLogs,
+		aiUsageToday,
 	] = await Promise.all([
 		getCurrentWeeklyPlan(userId, profile.timezone),
 		getCachedExerciseCatalog(),
@@ -145,10 +152,49 @@ async function TodayContent({
 			select: { date: true },
 			orderBy: { date: "asc" },
 		}),
+		getWeeklyPlanAiUsageToday(userId, profile.timezone),
 	]);
 
+	const planView: WeeklyPlanViewData | null = plan
+		? {
+				id: plan.id,
+				notes: plan.notes,
+				fallbackUsed: plan.fallbackUsed,
+				splitConfig: parseSplitConfig(plan.splitConfig),
+				sessions: plan.sessions.map((s) => {
+					const dateKey = s.date.toISOString().slice(0, 10);
+					const isPast = dateKey < todayKey;
+					const isLogged = s.workoutLogs.length > 0;
+					return {
+						id: s.id,
+						dayOfWeek: s.dayOfWeek,
+						dateKey,
+						focus: s.focus,
+						notes: s.notes,
+						isRest: s.isRest,
+						isAdjusted: s.isAdjusted,
+						isPast,
+						isLogged,
+						isLocked: isPast || isLogged,
+						exercises: s.exercises,
+						dailyCheckin: s.dailyCheckin,
+					};
+				}),
+			}
+		: null;
+
+	const planCustomization: PlanCustomizationContext = {
+		profileSplitConfig: parseSplitConfig(profile.splitConfig),
+		trainingDays: profile.trainingDays,
+		experienceLevel: profile.experienceLevel,
+		equipment: profile.equipment,
+		injuries: profile.injuries,
+		aiRegensRemainingToday: aiUsageToday.remaining,
+		aiRegensLimitToday: aiUsageToday.limit,
+	};
+
 	const todaySession =
-		plan?.sessions.find((s) => s.dayOfWeek === todayDayOfWeek) ?? null;
+		planView?.sessions.find((s) => s.dayOfWeek === todayDayOfWeek) ?? null;
 	const todayLog = workoutLogs.find((log) => log.date === todayKey) ?? null;
 
 	const { stats, quests, weeklyQuests } = await getTodayGamificationReadModel({
@@ -242,8 +288,9 @@ async function TodayContent({
 				todayKey={todayKey}
 				todayDayOfWeek={todayDayOfWeek}
 				defaultMinutes={profile.sessionMinutes}
-				plan={plan}
+				plan={planView}
 				todaySession={todaySession}
+				planCustomization={planCustomization}
 				todayLog={
 					todayLog
 						? {

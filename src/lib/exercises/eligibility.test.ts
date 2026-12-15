@@ -4,6 +4,7 @@ import {
 	type EligibilityProfile,
 	type EligibleExerciseInput,
 	filterEligibleExercises,
+	getExerciseEligibilityWarnings,
 	isExerciseEligible,
 } from "./eligibility";
 
@@ -105,6 +106,110 @@ describe("isExerciseEligible", () => {
 				experienceLevel: "BEGINNER",
 			}),
 		).toHaveLength(1);
+	});
+});
+
+describe("getExerciseEligibilityWarnings", () => {
+	it("returns eligible with no warnings when all checks pass", () => {
+		expect(
+			getExerciseEligibilityWarnings(baseExercise, intermediateProfile),
+		).toEqual({
+			eligible: true,
+			hardBlocked: false,
+			reasons: [],
+		});
+	});
+
+	it("hard-blocks UNVERIFIED exercises for NONE and BEGINNER users only", () => {
+		const unverified: EligibleExerciseInput = {
+			...baseExercise,
+			difficulty: 2,
+			status: "UNVERIFIED",
+		};
+		expect(
+			getExerciseEligibilityWarnings(unverified, {
+				...intermediateProfile,
+				experienceLevel: "NONE",
+			}),
+		).toEqual({
+			eligible: false,
+			hardBlocked: true,
+			reasons: ["unverified"],
+		});
+		expect(
+			getExerciseEligibilityWarnings(unverified, {
+				...intermediateProfile,
+				experienceLevel: "BEGINNER",
+			}),
+		).toEqual({
+			eligible: false,
+			hardBlocked: true,
+			reasons: ["unverified"],
+		});
+		expect(
+			getExerciseEligibilityWarnings(unverified, intermediateProfile),
+		).toEqual({
+			eligible: true,
+			hardBlocked: false,
+			reasons: [],
+		});
+	});
+
+	it("reports soft warnings for equipment, injury, and difficulty without hard-blocking", () => {
+		expect(
+			getExerciseEligibilityWarnings(
+				{ ...baseExercise, equipment: ["rings"] },
+				intermediateProfile,
+			),
+		).toEqual({
+			eligible: false,
+			hardBlocked: false,
+			reasons: ["equipment"],
+		});
+
+		expect(
+			getExerciseEligibilityWarnings(
+				{ ...baseExercise, contraindications: ["wrist"] },
+				intermediateProfile,
+			),
+		).toEqual({
+			eligible: false,
+			hardBlocked: false,
+			reasons: ["injury"],
+		});
+
+		expect(
+			getExerciseEligibilityWarnings(
+				{ ...baseExercise, difficulty: 9 },
+				intermediateProfile,
+			),
+		).toEqual({
+			eligible: false,
+			hardBlocked: false,
+			reasons: ["difficulty"],
+		});
+	});
+
+	it("collects all matching warning reasons together", () => {
+		expect(
+			getExerciseEligibilityWarnings(
+				{
+					difficulty: 6,
+					equipment: ["rings"],
+					contraindications: ["wrist"],
+					status: "UNVERIFIED",
+				},
+				{
+					experienceLevel: "BEGINNER",
+					equipment: ["none"],
+					injuries: ["wrist"],
+				},
+			),
+		).toEqual({
+			eligible: false,
+			hardBlocked: true,
+			reasons: ["unverified", "equipment", "injury", "difficulty"],
+		});
 	});
 });
 

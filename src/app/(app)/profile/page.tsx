@@ -13,11 +13,16 @@ import { ProfileSettingsTab } from "@/components/features/profile/profile-settin
 import { InstallPromptBanner } from "@/components/features/pwa/install-prompt-banner";
 import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { parseSplitConfig } from "@/lib/ai/split-config";
 import { requireOnboarded } from "@/lib/auth/session";
 import { getBodyTrackingData } from "@/server/services/body-metric-service";
 import { getAchievementsForUser } from "@/server/services/gamification-service";
 import { getConsistencyMetricsData } from "@/server/services/metrics-service";
 import { getReminderStateForUser } from "@/server/services/push-reminder-service";
+import {
+	getCachedExerciseCatalog,
+	getCurrentWeeklyPlan,
+} from "@/server/services/weekly-plan-service";
 
 function normalizeProfileTab(raw?: string): ProfileTab {
 	if (raw === "metrics" || raw === "body" || raw === "settings") return raw;
@@ -38,14 +43,26 @@ async function ProfileDetails({
 		metricsData,
 		bodyData,
 		reminderState,
+		exerciseCatalog,
+		currentWeeklyPlan,
 	] = await Promise.all([
 		getAchievementsForUser(session.user.id),
 		getConsistencyMetricsData(session.user.id, profile),
 		getBodyTrackingData(session.user.id),
 		getReminderStateForUser(session.user.id),
+		getCachedExerciseCatalog(),
+		getCurrentWeeklyPlan(session.user.id, profile.timezone),
 	]);
 
 	const serializedStats = toGamificationSummary(stats);
+	const splitExercises = exerciseCatalog.map((exercise) => ({
+		id: exercise.id,
+		movementPattern: exercise.pattern,
+		difficulty: exercise.difficulty,
+		equipment: exercise.equipment,
+		contraindications: exercise.contraindications,
+		status: exercise.status,
+	}));
 
 	const overviewContent = (
 		<>
@@ -84,6 +101,15 @@ async function ProfileDetails({
 		<ProfileSettingsTab
 			userEmail={session.user.email}
 			isFemale={profile.sex === "female"}
+			splitSettings={{
+				splitConfig: parseSplitConfig(profile.splitConfig),
+				trainingDays: profile.trainingDays,
+				experienceLevel: profile.experienceLevel,
+				equipment: profile.equipment,
+				injuries: profile.injuries,
+				allExercises: splitExercises,
+				hasActiveWeeklyPlan: Boolean(currentWeeklyPlan),
+			}}
 			cycleSettings={{
 				initialTracksPeriod: profile.tracksPeriod,
 				initialLastPeriodStartDate: profile.lastPeriodStartDate,

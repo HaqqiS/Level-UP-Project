@@ -236,6 +236,230 @@ describe("buildFallbackWeeklyPlan", () => {
 		expect(mon.exercises[0]?.targetReps).toBe(6);
 		expect(mon.exercises[0]?.restSeconds).toBe(75);
 	});
+
+	it("respects PUSH_ONLY split with strict PUSH exercises, no in-session duplicates, and varied order", () => {
+		const byId = new Map(exercises.map((e) => [e.id, e]));
+		const plan = buildFallbackWeeklyPlan({
+			profile: {
+				...profile,
+				splitConfig: { mode: "PRESET", preset: "PUSH_ONLY" },
+			},
+			eligibleExercises: exercises,
+			allExercises: exercises,
+		});
+
+		const trainingSessions = plan.sessions.filter((s) => !s.isRest);
+		expect(trainingSessions).toHaveLength(3);
+		for (const session of trainingSessions) {
+			expect(session.focus).toBe("Push Focus");
+			expect(session.exercises.length).toBeGreaterThanOrEqual(2);
+			const ids = session.exercises.map((e) => e.exerciseId);
+			expect(new Set(ids).size).toBe(ids.length);
+			for (const id of ids) {
+				expect(byId.get(id)?.pattern).toBe("PUSH");
+			}
+		}
+		// Order varies across days when multiple PUSH exercises are available
+		expect(trainingSessions[0].exercises[0]?.exerciseId).not.toBe(
+			trainingSessions[1].exercises[0]?.exerciseId,
+		);
+	});
+
+	it("respects PPL and PER_DAY splits and only falls back broadly if matching pool is empty", () => {
+		const byId = new Map(exercises.map((e) => [e.id, e]));
+		const pplPlan = buildFallbackWeeklyPlan({
+			profile: {
+				...profile,
+				splitConfig: { mode: "PRESET", preset: "PPL" },
+			},
+			eligibleExercises: exercises,
+			allExercises: exercises,
+		});
+
+		const mon = pplPlan.sessions.find((s) => s.dayOfWeek === 1);
+		const wed = pplPlan.sessions.find((s) => s.dayOfWeek === 3);
+		const fri = pplPlan.sessions.find((s) => s.dayOfWeek === 5);
+		expect(mon?.focus).toBe("Push Day");
+		expect(
+			mon?.exercises.every((e) => byId.get(e.exerciseId)?.pattern === "PUSH"),
+		).toBe(true);
+		expect(wed?.focus).toBe("Pull Day");
+		expect(
+			wed?.exercises.every((e) => byId.get(e.exerciseId)?.pattern === "PULL"),
+		).toBe(true);
+		expect(fri?.focus).toBe("Legs Day");
+		expect(
+			fri?.exercises.every((e) => byId.get(e.exerciseId)?.pattern === "LEGS"),
+		).toBe(true);
+
+		const perDayPlan = buildFallbackWeeklyPlan({
+			profile: {
+				...profile,
+				trainingDays: [1, 3, 5],
+				splitConfig: {
+					mode: "PER_DAY",
+					dayPatterns: {
+						"2": ["PULL"],
+						"4": ["LEGS", "CORE"],
+					},
+				},
+			},
+			eligibleExercises: exercises,
+			allExercises: exercises,
+		});
+		expect(
+			perDayPlan.sessions.filter((s) => !s.isRest).map((s) => s.dayOfWeek),
+		).toEqual([2, 4]);
+		const tue = perDayPlan.sessions.find((s) => s.dayOfWeek === 2);
+		expect(tue?.focus).toBe("Pull Only");
+		expect(tue?.exercises.map((e) => e.exerciseId)).toEqual(["pull-1"]);
+
+		// Empty matching pool (no MOBILITY exercises in catalog) falls back gracefully
+		const emptyPoolPlan = buildFallbackWeeklyPlan({
+			profile: {
+				...profile,
+				splitConfig: { mode: "CUSTOM_PATTERNS", patterns: ["MOBILITY"] },
+			},
+			eligibleExercises: exercises,
+			allExercises: exercises,
+		});
+		const fallbackMon = emptyPoolPlan.sessions.find((s) => s.dayOfWeek === 1);
+		expect(fallbackMon?.isRest).toBe(false);
+		expect(fallbackMon?.exercises.length).toBeGreaterThan(0);
+	});
+});
+
+describe("enforceWeeklySafetyBounds with custom splits", () => {
+	it("filters off-split AI exercises, tops up to >= 2 matching exercises, and normalizes rest focus", () => {
+		const byId = new Map(exercises.map((e) => [e.id, e]));
+		const plan = enforceWeeklySafetyBounds({
+			aiPlan: {
+				notes: "Push week",
+				sessions: [
+					{
+						dayOfWeek: 1,
+						focus: "Rest & Recovery",
+						exercises: [
+							{
+								exerciseId: "legs-1",
+								sets: 3,
+								targetReps: 10,
+								restSeconds: 60,
+							},
+							{
+								exerciseId: "push-2",
+								sets: 3,
+								targetReps: 10,
+								restSeconds: 60,
+							},
+						],
+					},
+					{
+						dayOfWeek: 3,
+						focus: "",
+						exercises: [
+							// All off-split -> must fallback to matching PUSH exercises
+							{
+								exerciseId: "legs-1",
+								sets: 3,
+								targetReps: 10,
+								restSeconds: 60,
+							},
+							{
+								exerciseId: "pull-1",
+								sets: 3,
+								targetSeconds: 30,
+								restSeconds: 60,
+							},
+						],
+					},
+				],
+			},
+			profile: {
+				...profile,
+				splitConfig: { mode: "PRESET", preset: "PUSH_ONLY" },
+			},
+			eligibleExercises: exercises,
+			allExercises: exercises,
+			previousWeekVolume: 180,
+		});
+
+		const mon = plan.sessions.find((s) => s.dayOfWeek === 1);
+		const wed = plan.sessions.find((s) => s.dayOfWeek === 3);
+
+		expect(mon?.focus).toBe("Push Focus");
+		expect(mon?.exercises.length).toBeGreaterThanOrEqual(2);
+		expect(mon?.exercises.some((e) => e.exerciseId === "push-2")).toBe(true);
+		expect(
+			mon?.exercises.every((e) => byId.get(e.exerciseId)?.pattern === "PUSH"),
+		).toBe(true);
+
+		expect(wed?.focus).toBe("Push Focus");
+		expect(wed?.exercises.length).toBeGreaterThanOrEqual(2);
+		expect(
+			wed?.exercises.every((e) => byId.get(e.exerciseId)?.pattern === "PUSH"),
+		).toBe(true);
+
+		expect(computeWeeklyVolume(plan.sessions)).toBeLessThanOrEqual(198);
+	});
+
+	it("enforces PER_DAY training and rest days over profile.trainingDays", () => {
+		const plan = enforceWeeklySafetyBounds({
+			aiPlan: {
+				notes: "Per day",
+				sessions: [
+					{
+						dayOfWeek: 1,
+						focus: "Push",
+						exercises: [
+							{ exerciseId: "push-1", sets: 3, targetReps: 8, restSeconds: 60 },
+						],
+					},
+					{
+						dayOfWeek: 2,
+						focus: "Core & Legs",
+						exercises: [
+							{ exerciseId: "push-1", sets: 3, targetReps: 8, restSeconds: 60 },
+							{
+								exerciseId: "legs-1",
+								sets: 3,
+								targetReps: 10,
+								restSeconds: 60,
+							},
+							{
+								exerciseId: "core-1",
+								sets: 3,
+								targetReps: 10,
+								restSeconds: 60,
+							},
+						],
+					},
+				],
+			},
+			profile: {
+				...profile,
+				trainingDays: [1, 3, 5],
+				splitConfig: {
+					mode: "PER_DAY",
+					dayPatterns: {
+						"2": ["LEGS", "CORE"],
+					},
+				},
+			},
+			eligibleExercises: exercises,
+			allExercises: exercises,
+		});
+
+		const mon = plan.sessions.find((s) => s.dayOfWeek === 1);
+		const tue = plan.sessions.find((s) => s.dayOfWeek === 2);
+		expect(mon?.isRest).toBe(true);
+		expect(mon?.exercises).toHaveLength(0);
+		expect(tue?.isRest).toBe(false);
+		expect(tue?.exercises.map((e) => e.exerciseId)).toEqual([
+			"legs-1",
+			"core-1",
+		]);
+	});
 });
 
 describe("enforceDailyAdjustmentBounds", () => {
